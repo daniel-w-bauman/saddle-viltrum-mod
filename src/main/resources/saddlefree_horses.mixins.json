@@ -1,0 +1,24 @@
+{
+	"required": true,
+	"package": "dev.daniel.saddlefreehorses.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"mixins": [
+		"AbstractBoatMixin",
+		"AbstractHorseMixin",
+		"AnimalMixin",
+		"CompassItemMixin",
+		"EntityAccessor",
+		"LivingEntityMixin",
+		"MobMixin",
+		"PigMixin",
+		"PlayerMixin",
+		"ServerPlayerGameModeMixin",
+		"ServerPlayerMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"overwrites": {
+		"requireAnnotations": true
+	}
+}

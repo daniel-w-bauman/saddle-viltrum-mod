@@ -1,0 +1,10 @@
+summon villager -6 66 -6 {Tags:["sfr_map_villager"],PersistenceRequired:1b,VillagerData:{type:"minecraft:plains",profession:"minecraft:farmer",level:2}}
+summon villager 6 66 -6 {Tags:["sfr_map_villager"],PersistenceRequired:1b,VillagerData:{type:"minecraft:plains",profession:"minecraft:toolsmith",level:2}}
+summon villager -6 66 6 {Tags:["sfr_map_villager"],PersistenceRequired:1b,VillagerData:{type:"minecraft:plains",profession:"minecraft:cartographer",level:2}}
+summon villager 6 66 6 {Tags:["sfr_map_villager"],PersistenceRequired:1b,VillagerData:{type:"minecraft:plains",profession:"minecraft:armorer",level:2}}
+summon villager 0 66 10 {Tags:["sfr_map_villager"],PersistenceRequired:1b,VillagerData:{type:"minecraft:plains",profession:"minecraft:librarian",level:2}}
+summon iron_golem 0 66 -10 {Tags:["sfr_map_golem"],PersistenceRequired:1b}
+summon horse -12 66 0 {Tame:1b,SaddleItem:{id:"minecraft:saddle",count:1},PersistenceRequired:1b}
+summon pig -16 66 0 {PersistenceRequired:1b}
+summon cow -20 66 0 {PersistenceRequired:1b}
+summon sheep -24 66 0 {PersistenceRequired:1b}

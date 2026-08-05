@@ -18,7 +18,7 @@ loom {
 	splitEnvironmentSourceSets()
 
 	mods {
-		"modid" {
+		"saddlefree_horses" {
 			sourceSet sourceSets.main
 			sourceSet sourceSets.client
 		}
