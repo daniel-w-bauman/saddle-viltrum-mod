@@ -28,6 +28,11 @@ bin/
 
 *.DS_Store
 
+# local agent/development notes
+
+AGENTS.md
+CLAUDE.md
+
 # fabric
 
 run/

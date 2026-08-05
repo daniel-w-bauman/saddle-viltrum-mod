@@ -1,1 +1,0 @@
-tellraw @a [{"text":"Viltrumite Raid Training loaded. Run ","color":"gold"},{"text":"/function saddlefree_viltrumite:setup","color":"yellow"},{"text":" once in a new superflat world.","color":"gold"}]
