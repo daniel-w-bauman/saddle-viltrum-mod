@@ -1,22 +1,30 @@
 package dev.daniel.saddlefreehorses;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import dev.daniel.saddlefreehorses.entity.IronColossusAberrationEntity;
+import dev.daniel.saddlefreehorses.entity.PrimevalTyrantEntity;
 import dev.daniel.saddlefreehorses.mixin.EntityAccessor;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.BossEvent;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
@@ -33,15 +41,24 @@ public final class ViltrumiteMode {
 	private static final int FALL_FLYING_SHARED_FLAG = 7;
 	private static final int DEBUG_LOG_INTERVAL_TICKS = 10;
 	private static final double STUCK_DISTANCE_EPSILON = 0.03D;
-	private static final double COLLISION_EPSILON = 1.0E-5D;
 	private static final int IMPACT_BREAK_RADIUS = 2;
 	private static final int BOOST_TUNNEL_LENGTH_BLOCKS = 9;
 	private static final int BOOST_TUNNEL_HALF_WIDTH = 1;
 	private static final double BOOST_TUNNEL_SAMPLE_STEP = 0.5D;
 	private static final double BOOST_TUNNEL_BODY_PADDING = 0.75D;
 	private static final double BOOST_TUNNEL_FLOOR_PADDING = 0.75D;
+	private static final double TUNNEL_ENTITY_SEARCH_PADDING = 2.0D;
+	private static final float BOSS_TUNNEL_KILL_HEALTH_FRACTION = 0.2F;
+	private static final int BOSS_DEATH_PARTICLE_COUNT = 160;
+	private static final double BOSS_BAR_VISIBLE_RANGE = 256.0D;
+	private static final double BOSS_BAR_VISIBLE_RANGE_SQUARED = BOSS_BAR_VISIBLE_RANGE * BOSS_BAR_VISIBLE_RANGE;
+	private static final int BOSS_BAR_REMOVE_AFTER_TICKS = 40;
+	private static final int BOSS_BAR_DEBUG_INTERVAL_TICKS = 100;
 	private static final float ORDINARY_MOB_DAMAGE = 10000.0F;
 	private static final float BOSS_DAMAGE = 60.0F;
+	private static final float BOSS_DAMAGE_SPRINT_MULTIPLIER = 2.0F;
+	private static final float BOSS_TUNNEL_DAMAGE = BOSS_DAMAGE * BOSS_DAMAGE_SPRINT_MULTIPLIER;
+	private static final float BOSS_RETALIATION_MAX_HEALTH_FRACTION = 0.1F;
 	private static final Set<UUID> ACTIVE_PLAYERS = new HashSet<>();
 	private static final Set<UUID> WALL_DESTRUCTION_DISABLED_PLAYERS = new HashSet<>();
 	private static final Set<UUID> BOOSTING_PLAYERS = new HashSet<>();
@@ -50,6 +67,9 @@ public final class ViltrumiteMode {
 	private static final Map<UUID, BoostRay> BOOST_RAYS = new HashMap<>();
 	private static final Map<UUID, Vec3> LAST_BOOST_POSITIONS = new HashMap<>();
 	private static final Map<UUID, Integer> STUCK_TICKS = new HashMap<>();
+	private static final Map<UUID, ServerBossEvent> BOSS_EVENTS = new HashMap<>();
+	private static final Map<UUID, Long> BOSS_BAR_LAST_SEEN_TICKS = new HashMap<>();
+	private static final Map<UUID, Long> BOSS_BAR_LAST_LOG_TICKS = new HashMap<>();
 
 	private ViltrumiteMode() {
 	}
@@ -63,6 +83,12 @@ public final class ViltrumiteMode {
 		);
 		ServerPlayerEvents.JOIN.register(player -> sendWallDestructionState(player));
 		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> deactivate(handler.player));
+		ServerTickEvents.END_WORLD_TICK.register(ViltrumiteMode::cleanupBossBars);
+		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			BOSS_EVENTS.clear();
+			BOSS_BAR_LAST_SEEN_TICKS.clear();
+			BOSS_BAR_LAST_LOG_TICKS.clear();
+		});
 	}
 
 	public static boolean isActive(ServerPlayer player) {
@@ -231,7 +257,7 @@ public final class ViltrumiteMode {
 		}
 
 		if (isBossTarget(livingTarget)) {
-			livingTarget.hurtServer(player.level(), player.damageSources().playerAttack(player), BOSS_DAMAGE);
+			livingTarget.hurtServer(player.level(), player.damageSources().playerAttack(player), getBossAttackDamage(player));
 		} else if (livingTarget instanceof Mob) {
 			livingTarget.hurtServer(player.level(), player.damageSources().playerAttack(player), ORDINARY_MOB_DAMAGE);
 		} else {
@@ -240,6 +266,23 @@ public final class ViltrumiteMode {
 
 		player.resetAttackStrengthTicker();
 		return true;
+	}
+
+	public static boolean isBossDamageSource(net.minecraft.world.damagesource.DamageSource damageSource) {
+		return isBossEntity(damageSource.getEntity()) || isBossEntity(damageSource.getDirectEntity());
+	}
+
+	public static float getBossRetaliationDamage(ServerPlayer player) {
+		return player.getMaxHealth() * BOSS_RETALIATION_MAX_HEALTH_FRACTION;
+	}
+
+	public static void tickBossHealthBar(LivingEntity entity) {
+		if (!isCustomBossBarTarget(entity) || !(entity.level() instanceof ServerLevel level)) {
+			return;
+		}
+
+		BOSS_BAR_LAST_SEEN_TICKS.put(entity.getUUID(), level.getGameTime());
+		updateBossBar(level, entity);
 	}
 
 	private static void applyFlightAbility(ServerPlayer player) {
@@ -299,20 +342,11 @@ public final class ViltrumiteMode {
 			player.getUUID(),
 			new BoostRay(player.getEyePosition(), player.getLookAngle().normalize(), null)
 		);
-		Vec3 velocity = getBoostVelocity(player);
-		Set<BlockPos> contactPositions = getBoostContactPositions(player, level, velocity);
-		if (contactPositions.isEmpty()) {
-			return TunnelBreakStats.empty();
-		}
-
 		Set<BlockPos> positions = new HashSet<>();
-		BlockPos anchor = contactPositions.iterator().next();
+		BlockPos anchor = ray.target() != null ? ray.target() : BlockPos.containing(ray.origin().add(ray.look().scale(1.0D)));
 
-		for (BlockPos contactPos : contactPositions) {
-			collectAxisAlignedTunnel(positions, contactPos, ray.look());
-		}
+		collectAxisAlignedTunnel(positions, anchor, ray.look());
 		collectPlayerSizedTunnel(positions, player, ray.look());
-		positions.addAll(contactPositions);
 
 		int breakable = 0;
 		int destroyed = 0;
@@ -325,27 +359,119 @@ public final class ViltrumiteMode {
 				}
 			}
 		}
+		killBoostTunnelEntities(player, level, ray.look());
 
-		return TunnelBreakStats.from(positions, contactPositions.size(), breakable, destroyed, anchor, ray.target());
+		return TunnelBreakStats.from(positions, breakable, destroyed, anchor, ray.target());
 	}
 
-	private static Set<BlockPos> getBoostContactPositions(ServerPlayer player, ServerLevel level, Vec3 velocity) {
-		AABB playerBox = player.getBoundingBox();
-		Vec3 collidedVelocity = Entity.collideBoundingBox(player, velocity, playerBox, level, List.of());
-		if (collidedVelocity.distanceToSqr(velocity) < COLLISION_EPSILON) {
-			return Set.of();
+	private static void killBoostTunnelEntities(ServerPlayer player, ServerLevel level, Vec3 look) {
+		List<AABB> tunnelBoxes = collectEntityTunnelBoxes(player, look);
+		AABB searchBox = enclosingBox(tunnelBoxes).inflate(TUNNEL_ENTITY_SEARCH_PADDING);
+		Set<UUID> killed = new HashSet<>();
+		for (Entity entity : level.getEntities(player, searchBox, entity -> entity != player && tunnelIntersects(tunnelBoxes, entity.getBoundingBox()))) {
+			LivingEntity target = getLivingAttackTarget(entity);
+			if (target == null || target == player || !killed.add(target.getUUID())) {
+				continue;
+			}
+
+			if (isBossTarget(target)) {
+				damageOrKillTunnelBoss(player, level, target);
+				continue;
+			}
+
+			target.kill(level);
 		}
 
-		Set<BlockPos> positions = new HashSet<>();
-		AABB sweptBox = playerBox.expandTowards(velocity);
-		for (net.minecraft.world.phys.shapes.VoxelShape shape : level.getBlockCollisions(player, sweptBox)) {
-			if (!shape.isEmpty()) {
-				collectBoxBlocks(positions, shape.bounds());
+		for (EnderDragon dragon : level.getEntitiesOfClass(EnderDragon.class, searchBox.inflate(32.0D), dragon -> dragonPartsIntersect(tunnelBoxes, dragon))) {
+			if (!killed.add(dragon.getUUID())) {
+				continue;
+			}
+
+			damageOrKillTunnelBoss(player, level, dragon);
+		}
+	}
+
+	private static void damageOrKillTunnelBoss(ServerPlayer player, ServerLevel level, LivingEntity target) {
+		if (canTunnelKillBoss(target)) {
+			spawnBossTunnelDeathParticles(level, target);
+			target.kill(level);
+			return;
+		}
+
+		target.hurtServer(level, player.damageSources().playerAttack(player), BOSS_TUNNEL_DAMAGE);
+	}
+
+	private static List<AABB> collectEntityTunnelBoxes(ServerPlayer player, Vec3 look) {
+		List<AABB> boxes = new ArrayList<>();
+		AABB playerBox = player.getBoundingBox();
+		AABB body = new AABB(
+			playerBox.minX - BOOST_TUNNEL_BODY_PADDING,
+			playerBox.minY - BOOST_TUNNEL_FLOOR_PADDING,
+			playerBox.minZ - BOOST_TUNNEL_BODY_PADDING,
+			playerBox.maxX + BOOST_TUNNEL_BODY_PADDING,
+			playerBox.maxY + BOOST_TUNNEL_BODY_PADDING,
+			playerBox.maxZ + BOOST_TUNNEL_BODY_PADDING
+		);
+		int samples = (int)Math.ceil(BOOST_TUNNEL_LENGTH_BLOCKS / BOOST_TUNNEL_SAMPLE_STEP);
+		for (int sample = 0; sample <= samples; sample++) {
+			double distance = sample * BOOST_TUNNEL_SAMPLE_STEP;
+			boxes.add(body.move(look.scale(distance)));
+		}
+		return boxes;
+	}
+
+	private static AABB enclosingBox(List<AABB> boxes) {
+		AABB result = boxes.get(0);
+		for (int index = 1; index < boxes.size(); index++) {
+			AABB box = boxes.get(index);
+			result = new AABB(
+				Math.min(result.minX, box.minX),
+				Math.min(result.minY, box.minY),
+				Math.min(result.minZ, box.minZ),
+				Math.max(result.maxX, box.maxX),
+				Math.max(result.maxY, box.maxY),
+				Math.max(result.maxZ, box.maxZ)
+			);
+		}
+		return result;
+	}
+
+	private static boolean tunnelIntersects(List<AABB> tunnelBoxes, AABB entityBox) {
+		for (AABB tunnelBox : tunnelBoxes) {
+			if (tunnelBox.intersects(entityBox)) {
+				return true;
 			}
 		}
+		return false;
+	}
 
-		positions.removeIf(pos -> !isBreakable(level.getBlockState(pos), level, pos));
-		return positions;
+	private static boolean dragonPartsIntersect(List<AABB> tunnelBoxes, EnderDragon dragon) {
+		if (tunnelIntersects(tunnelBoxes, dragon.getBoundingBox())) {
+			return true;
+		}
+
+		for (EnderDragonPart part : dragon.getSubEntities()) {
+			if (tunnelIntersects(tunnelBoxes, part.getBoundingBox())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean canTunnelKillBoss(LivingEntity target) {
+		return target.getHealth() <= target.getMaxHealth() * BOSS_TUNNEL_KILL_HEALTH_FRACTION;
+	}
+
+	private static void spawnBossTunnelDeathParticles(ServerLevel level, LivingEntity target) {
+		AABB box = target.getBoundingBox();
+		double centerX = (box.minX + box.maxX) * 0.5D;
+		double centerY = (box.minY + box.maxY) * 0.5D;
+		double centerZ = (box.minZ + box.maxZ) * 0.5D;
+		double width = Math.max(box.getXsize(), box.getZsize());
+		double height = box.getYsize();
+		level.sendParticles(ParticleTypes.EXPLOSION, centerX, centerY, centerZ, 8, width * 0.35D, height * 0.35D, width * 0.35D, 0.0D);
+		level.sendParticles(ParticleTypes.CRIT, centerX, centerY, centerZ, BOSS_DEATH_PARTICLE_COUNT, width * 0.45D, height * 0.45D, width * 0.45D, 0.35D);
+		level.sendParticles(ParticleTypes.DAMAGE_INDICATOR, centerX, centerY, centerZ, BOSS_DEATH_PARTICLE_COUNT / 2, width * 0.4D, height * 0.4D, width * 0.4D, 0.2D);
 	}
 
 	private static void collectPlayerSizedTunnel(Set<BlockPos> positions, ServerPlayer player, Vec3 look) {
@@ -406,7 +532,15 @@ public final class ViltrumiteMode {
 	}
 
 	private static boolean isImpactBreaking(ServerPlayer player) {
+		return isSprintHeld(player);
+	}
+
+	private static boolean isSprintHeld(ServerPlayer player) {
 		return SPRINTING_PLAYERS.contains(player.getUUID()) || player.isSprinting();
+	}
+
+	private static float getBossAttackDamage(ServerPlayer player) {
+		return isSprintHeld(player) ? BOSS_TUNNEL_DAMAGE : BOSS_DAMAGE;
 	}
 
 	private static boolean wantsWallDestructionEnabled(ServerPlayer player) {
@@ -475,7 +609,130 @@ public final class ViltrumiteMode {
 	}
 
 	private static boolean isBossTarget(LivingEntity target) {
-		return target instanceof EnderDragon || target instanceof WitherBoss || target instanceof Warden;
+		return isBossEntity(target);
+	}
+
+	private static boolean isBossEntity(Entity entity) {
+		if (entity instanceof EnderDragonPart part) {
+			return isBossEntity(part.parentMob);
+		}
+
+		return entity instanceof EnderDragon
+			|| entity instanceof WitherBoss
+			|| entity instanceof Warden
+			|| entity instanceof IronColossusAberrationEntity
+			|| entity instanceof PrimevalTyrantEntity;
+	}
+
+	private static void cleanupBossBars(ServerLevel level) {
+		long gameTime = level.getGameTime();
+		BOSS_EVENTS.entrySet().removeIf(entry -> {
+			long lastSeenTick = BOSS_BAR_LAST_SEEN_TICKS.getOrDefault(entry.getKey(), Long.MIN_VALUE);
+			if (gameTime - lastSeenTick <= BOSS_BAR_REMOVE_AFTER_TICKS) {
+				return false;
+			}
+
+			entry.getValue().removeAllPlayers();
+			BOSS_BAR_LAST_SEEN_TICKS.remove(entry.getKey());
+			BOSS_BAR_LAST_LOG_TICKS.remove(entry.getKey());
+			SaddlefreeHorses.LOGGER.info("[viltrumite-bossbar] removed stale boss bar uuid={} level={} gameTime={}", entry.getKey(), level.dimension().location(), gameTime);
+			return true;
+		});
+	}
+
+	private static boolean isCustomBossBarTarget(LivingEntity entity) {
+		return isBossTarget(entity)
+			&& !entity.isRemoved()
+			&& !entity.isDeadOrDying();
+	}
+
+	private static void updateBossBar(ServerLevel level, LivingEntity boss) {
+		ServerBossEvent event = BOSS_EVENTS.get(boss.getUUID());
+		if (event == null) {
+			event = createBossBar(boss);
+			BOSS_EVENTS.put(boss.getUUID(), event);
+			SaddlefreeHorses.LOGGER.info(
+				"[viltrumite-bossbar] created boss={} type={} uuid={} level={} pos={} health={}/{}",
+				boss.getDisplayName().getString(),
+				boss.getType().toShortString(),
+				boss.getUUID(),
+				level.dimension().location(),
+				boss.blockPosition().toShortString(),
+				formatDouble(boss.getHealth()),
+				formatDouble(boss.getMaxHealth())
+			);
+		}
+
+		event.setVisible(true);
+		event.setName(boss.getDisplayName());
+		float progress = Math.max(0.0F, Math.min(1.0F, boss.getHealth() / boss.getMaxHealth()));
+		event.setProgress(progress);
+		event.setColor(progress <= BOSS_TUNNEL_KILL_HEALTH_FRACTION ? BossEvent.BossBarColor.RED : getBossBarColor(boss));
+		event.setOverlay(progress <= BOSS_TUNNEL_KILL_HEALTH_FRACTION ? BossEvent.BossBarOverlay.NOTCHED_10 : BossEvent.BossBarOverlay.PROGRESS);
+
+		Set<UUID> visiblePlayers = new HashSet<>();
+		for (ServerPlayer player : level.players()) {
+			if (player.distanceToSqr(boss) > BOSS_BAR_VISIBLE_RANGE_SQUARED) {
+				continue;
+			}
+
+			visiblePlayers.add(player.getUUID());
+			event.addPlayer(player);
+		}
+
+		for (ServerPlayer player : new ArrayList<>(event.getPlayers())) {
+			if (!visiblePlayers.contains(player.getUUID())) {
+				event.removePlayer(player);
+			}
+		}
+
+		logBossBarStatus(level, boss, event, progress, visiblePlayers.size());
+	}
+
+	private static ServerBossEvent createBossBar(LivingEntity boss) {
+		ServerBossEvent event = new ServerBossEvent(boss.getDisplayName(), getBossBarColor(boss), BossEvent.BossBarOverlay.PROGRESS);
+		event.setVisible(true);
+		return event;
+	}
+
+	private static BossEvent.BossBarColor getBossBarColor(LivingEntity boss) {
+		if (boss instanceof Warden) {
+			return BossEvent.BossBarColor.BLUE;
+		}
+		if (boss instanceof WitherBoss) {
+			return BossEvent.BossBarColor.WHITE;
+		}
+		if (boss instanceof IronColossusAberrationEntity) {
+			return BossEvent.BossBarColor.YELLOW;
+		}
+		if (boss instanceof PrimevalTyrantEntity) {
+			return BossEvent.BossBarColor.GREEN;
+		}
+		return BossEvent.BossBarColor.PURPLE;
+	}
+
+	private static void logBossBarStatus(ServerLevel level, LivingEntity boss, ServerBossEvent event, float progress, int visiblePlayerCount) {
+		long gameTime = level.getGameTime();
+		long lastLogTick = BOSS_BAR_LAST_LOG_TICKS.getOrDefault(boss.getUUID(), Long.MIN_VALUE);
+		if (gameTime - lastLogTick < BOSS_BAR_DEBUG_INTERVAL_TICKS) {
+			return;
+		}
+
+		BOSS_BAR_LAST_LOG_TICKS.put(boss.getUUID(), gameTime);
+		SaddlefreeHorses.LOGGER.info(
+			"[viltrumite-bossbar] tick boss={} type={} uuid={} level={} pos={} health={}/{} progress={} ready={} visiblePlayers={} eventPlayers={}",
+			boss.getDisplayName().getString(),
+			boss.getType().toShortString(),
+			boss.getUUID(),
+			level.dimension().location(),
+			boss.blockPosition().toShortString(),
+			formatDouble(boss.getHealth()),
+			formatDouble(boss.getMaxHealth()),
+			formatDouble(progress),
+			progress <= BOSS_TUNNEL_KILL_HEALTH_FRACTION,
+			visiblePlayerCount,
+			event.getPlayers().size()
+		);
 	}
 
 	private record BoostRay(Vec3 origin, Vec3 look, BlockPos target) {
@@ -483,7 +740,6 @@ public final class ViltrumiteMode {
 
 	private record TunnelBreakStats(
 		int candidates,
-		int contacts,
 		int breakable,
 		int destroyed,
 		BlockPos min,
@@ -491,7 +747,7 @@ public final class ViltrumiteMode {
 		BlockPos anchor,
 		BlockPos target
 	) {
-		private static TunnelBreakStats from(Set<BlockPos> positions, int contacts, int breakable, int destroyed, BlockPos anchor, BlockPos target) {
+		private static TunnelBreakStats from(Set<BlockPos> positions, int breakable, int destroyed, BlockPos anchor, BlockPos target) {
 			BlockPos min = null;
 			BlockPos max = null;
 			for (BlockPos pos : positions) {
@@ -515,7 +771,6 @@ public final class ViltrumiteMode {
 
 			return new TunnelBreakStats(
 				positions.size(),
-				contacts,
 				breakable,
 				destroyed,
 				min,
@@ -526,13 +781,12 @@ public final class ViltrumiteMode {
 		}
 
 		private static TunnelBreakStats empty() {
-			return new TunnelBreakStats(0, 0, 0, 0, null, null, null, null);
+			return new TunnelBreakStats(0, 0, 0, null, null, null, null);
 		}
 
 		@Override
 		public String toString() {
 			return "{candidates=" + candidates
-				+ ",contacts=" + contacts
 				+ ",breakable=" + breakable
 				+ ",destroyed=" + destroyed
 				+ ",min=" + formatBlockPos(min)

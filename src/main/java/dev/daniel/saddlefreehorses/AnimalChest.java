@@ -14,8 +14,8 @@ import net.minecraft.world.level.storage.ValueOutput;
 
 /**
  * Shared chest-storage helpers for the animals this mod fits with a chest but that have no vanilla
- * inventory of their own (cow, sheep, pig). Kept in one place so the mixins stay thin and the
- * save/load format lives next to the slot-count constants.
+ * inventory of their own (cow, sheep, pig, goat, camel, and similar common mounts). Kept in one
+ * place so the mixins stay thin and the save/load format lives next to the slot-count constants.
  *
  * <p>Plain horses get their chest through vanilla's own {@code AbstractHorse} inventory instead, so
  * they do not use this class. Donkeys, mules and llamas already support chests in vanilla.
@@ -34,10 +34,12 @@ public final class AnimalChest {
 
 	/**
 	 * Animals that can be fitted with this mod's custom chest: the mod's common mounts except the
-	 * llama, which already carries a chest in vanilla.
+	 * llamas, which already carry chests in vanilla.
 	 */
 	public static boolean canCarryChest(Entity entity) {
-		return RideableAnimals.canMountCommonAnimal(entity) && entity.getType() != EntityType.LLAMA;
+		return RideableAnimals.canMountCommonAnimal(entity)
+			&& entity.getType() != EntityType.LLAMA
+			&& entity.getType() != EntityType.TRADER_LLAMA;
 	}
 
 	public static void playChestEquipSound(Animal animal) {

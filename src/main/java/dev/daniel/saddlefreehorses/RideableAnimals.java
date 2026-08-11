@@ -1,5 +1,6 @@
 package dev.daniel.saddlefreehorses;
 
+import java.util.Set;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -12,13 +13,26 @@ import net.minecraft.world.phys.Vec3;
 public final class RideableAnimals {
 	public static final float COMMON_MOUNT_SPEED = 0.18F;
 	public static final float COMMON_MOUNT_JUMP_STRENGTH = 0.49F;
+	private static final Set<EntityType<?>> COMMON_MOUNT_TYPES = Set.of(
+		EntityType.PIG,
+		EntityType.COW,
+		EntityType.MOOSHROOM,
+		EntityType.SHEEP,
+		EntityType.GOAT,
+		EntityType.CAMEL,
+		EntityType.LLAMA,
+		EntityType.TRADER_LLAMA,
+		EntityType.PANDA,
+		EntityType.POLAR_BEAR,
+		EntityType.SNIFFER
+	);
 
 	private RideableAnimals() {
 	}
 
 	public static boolean canControlHorseWithoutSaddle(AbstractHorse horse) {
 		EntityType<?> type = horse.getType();
-		if (type == EntityType.LLAMA) {
+		if (type == EntityType.CAMEL || type == EntityType.LLAMA || type == EntityType.TRADER_LLAMA) {
 			return horse.isAlive() && !horse.isBaby();
 		}
 
@@ -26,8 +40,7 @@ public final class RideableAnimals {
 	}
 
 	public static boolean usesCommonMountStats(Entity entity) {
-		EntityType<?> type = entity.getType();
-		return type == EntityType.PIG || type == EntityType.COW || type == EntityType.SHEEP || type == EntityType.LLAMA;
+		return COMMON_MOUNT_TYPES.contains(entity.getType());
 	}
 
 	public static boolean canMountCommonAnimal(Entity entity) {

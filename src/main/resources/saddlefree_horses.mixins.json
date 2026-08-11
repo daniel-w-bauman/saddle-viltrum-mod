@@ -6,6 +6,7 @@
 		"AbstractBoatMixin",
 		"AbstractHorseMixin",
 		"AnimalMixin",
+		"CamelMixin",
 		"CompassItemMixin",
 		"EntityAccessor",
 		"LivingEntityMixin",

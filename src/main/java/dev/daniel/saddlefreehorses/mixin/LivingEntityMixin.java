@@ -16,11 +16,17 @@ import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(LivingEntity.class)
 public abstract class LivingEntityMixin {
+	@Inject(method = "tick", at = @At("TAIL"))
+	private void saddlefreeHorses$tickBossHealthBar(CallbackInfo ci) {
+		ViltrumiteMode.tickBossHealthBar((LivingEntity)(Object)this);
+	}
+
 	@Inject(method = "travel", at = @At("HEAD"), cancellable = true)
 	private void saddlefreeHorses$travelViltrumiteBoost(Vec3 input, CallbackInfo ci) {
 		if (!((LivingEntity)(Object)this instanceof ServerPlayer player) || !ViltrumiteMode.isBoosting(player)) {
@@ -39,11 +45,24 @@ public abstract class LivingEntityMixin {
 		if ((LivingEntity)(Object)this instanceof ServerPlayer player && ViltrumiteMode.isActive(player)) {
 			player.clearFire();
 			player.resetFallDistance();
-			cir.setReturnValue(false);
+			if (!ViltrumiteMode.isBossDamageSource(damageSource)) {
+				cir.setReturnValue(false);
+			}
 		}
 	}
 
-	// Cow/sheep/pig have no vanilla inventory, so spill their chest storage + the chest itself on death.
+	@ModifyVariable(method = "hurtServer", at = @At("HEAD"), argsOnly = true, ordinal = 0)
+	private float saddlefreeHorses$scaleViltrumiteBossDamage(float amount, ServerLevel level, DamageSource damageSource) {
+		if ((LivingEntity)(Object)this instanceof ServerPlayer player
+			&& ViltrumiteMode.isActive(player)
+			&& ViltrumiteMode.isBossDamageSource(damageSource)) {
+			return ViltrumiteMode.getBossRetaliationDamage(player);
+		}
+
+		return amount;
+	}
+
+	// Common mounts with custom storage spill their chest contents + the chest itself on death.
 	@Inject(method = "dropEquipment", at = @At("TAIL"))
 	private void saddlefreeHorses$dropChest(ServerLevel level, CallbackInfo ci) {
 		if (!((LivingEntity)(Object)this instanceof SaddlefreeChestAnimal chestAnimal) || !chestAnimal.saddlefreeHorses$hasChest()) {

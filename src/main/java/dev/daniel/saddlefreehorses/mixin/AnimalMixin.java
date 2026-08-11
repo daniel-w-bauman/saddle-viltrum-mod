@@ -49,7 +49,7 @@ public abstract class AnimalMixin implements PlayerRideableJumping, SaddlefreeMo
 
 	// Attach a chest (holding one, right-click) or open storage (sneak, right-click). Runs before the
 	// vanilla body so a held chest is not eaten by other interactions; chests are not used by any
-	// vanilla cow/sheep/pig interaction, so nothing is stolen from milking/shearing/breeding.
+	// vanilla common-animal interaction, so nothing is stolen from milking/shearing/breeding.
 	@Inject(method = "mobInteract", at = @At("HEAD"), cancellable = true)
 	private void saddlefreeHorses$chestInteract(Player player, InteractionHand interactionHand, CallbackInfoReturnable<InteractionResult> cir) {
 		Animal animal = (Animal)(Object)this;

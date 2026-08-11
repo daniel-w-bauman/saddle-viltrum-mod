@@ -1,11 +1,14 @@
 package dev.daniel.saddlefreehorses.client;
 
 import dev.daniel.saddlefreehorses.ModMenus;
+import dev.daniel.saddlefreehorses.ModEntities;
 import dev.daniel.saddlefreehorses.MountSpeed;
 import dev.daniel.saddlefreehorses.MountSpeedPayload;
 import dev.daniel.saddlefreehorses.ViltrumiteFlightPayload;
 import dev.daniel.saddlefreehorses.ViltrumiteWallDestructionPayload;
 import dev.daniel.saddlefreehorses.mixin.EntityAccessor;
+import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.EntityModelLayerRegistry;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -35,6 +38,9 @@ public class SaddlefreeHorsesClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		MenuScreens.register(ModMenus.ANIMAL_CHEST, AnimalChestScreen::new);
+		EntityModelLayerRegistry.registerModelLayer(PrimevalTyrantModel.LAYER_LOCATION, PrimevalTyrantModel::createBodyLayer);
+		EntityRendererRegistry.register(ModEntities.IRON_COLOSSUS_ABERRATION, IronColossusAberrationRenderer::new);
+		EntityRendererRegistry.register(ModEntities.PRIMEVAL_TYRANT, PrimevalTyrantRenderer::new);
 
 		// The rider's client simulates the mount, so it needs the same multiplier as the server.
 		ClientPlayNetworking.registerGlobalReceiver(

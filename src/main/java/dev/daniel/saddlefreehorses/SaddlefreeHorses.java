@@ -11,6 +11,7 @@ public class SaddlefreeHorses implements ModInitializer {
 
 	@Override
 	public void onInitialize() {
+		ModEntities.register();
 		ModMenus.register();
 		CompassCommands.register();
 		CompassStarterItems.register();
